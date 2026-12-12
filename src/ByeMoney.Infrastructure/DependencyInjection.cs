@@ -40,12 +40,16 @@ public static class DependencyInjection
         services.AddScoped<IUserProvisioningService, UserProvisioningService>();
         services.AddScoped<ICoursePurchaseRepository, CoursePurchaseRepository>();
         services.AddScoped<ByeMoney.Application.Modules.Purchases.History.Interfaces.IPurchaseHistoryReader, PurchaseHistoryReader>();
+        services.AddScoped<ByeMoney.Application.Modules.Purchases.Reports.Interfaces.IProductSalesLinesReportReader, ProductSalesLinesReportReader>();
+        services.AddScoped<ByeMoney.Application.Modules.Purchases.Reports.Interfaces.IPhysicalOrderMarginsReportReader, PhysicalOrderMarginsReportReader>();
+        services.AddScoped<ByeMoney.Application.Modules.Purchases.Reports.Interfaces.ISalesProfitSummaryReader, SalesProfitSummaryReader>();
         services.AddScoped<ByeMoney.Application.Modules.Purchases.Orders.Interfaces.IOrderReader, OrderReader>();
         services.AddScoped<ISystemSettingRepository, SystemSettingRepository>();
         services.AddHostedService<CoursePurchaseNotificationRetryBackgroundService>();
         services.AddScoped<ByeMoney.Application.Modules.Purchases.Carts.Interfaces.ICartStore, CartStore>();
         services.AddHostedService<CartRecoveryBackgroundService>();
         services.AddScoped<ByeMoney.Application.Modules.Purchases.PhysicalCancellations.Interfaces.IPhysicalCancellationStore, PhysicalCancellationStore>();
+        services.AddScoped<ByeMoney.Application.Modules.Purchases.PhysicalCancellations.Interfaces.IClosedParcelRefundStore, ClosedParcelRefundStore>();
         services.AddScoped<ByeMoney.Application.Modules.Purchases.Orders.Interfaces.IPhysicalDeliveryStore, PhysicalDeliveryStore>();
         services.AddScoped<ByeMoney.Application.Modules.Purchases.Settlements.Interfaces.IOrderSettlementStore, OrderSettlementStore>();
         services.AddScoped<

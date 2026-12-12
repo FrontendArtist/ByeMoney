@@ -21,6 +21,7 @@ public static class DependencyInjection
         services.AddScoped<ByeMoney.Application.Modules.Purchases.Carts.Services.CartService>();
         services.AddScoped<ByeMoney.Application.Modules.Identity.Users.Services.UserProfileSyncService>();
         services.AddScoped<ByeMoney.Application.Modules.Purchases.PhysicalCancellations.Services.PhysicalCancellationService>();
+        services.AddScoped<ByeMoney.Application.Modules.Purchases.PhysicalCancellations.Services.ClosedParcelRefundService>();
         services.AddScoped<ByeMoney.Application.Modules.Purchases.PhysicalCancellations.Services.PhysicalRestockService>();
         services.AddScoped<ByeMoney.Application.Modules.Purchases.Settlements.Services.OrderSettlementCandidateService>();
         services.AddScoped<ByeMoney.Application.Modules.Wallet.Withdrawals.Services.NoorWithdrawalService>();
@@ -34,6 +35,7 @@ public static class DependencyInjection
         services.AddScoped<ITopUpSettlementService, TopUpSettlementService>();
         services.AddScoped<IAdminAssistedTopUpService, AdminAssistedTopUpService>();
         services.AddScoped<ByeMoney.Application.Modules.Purchases.Interfaces.ICoursePurchaseNotifier, ByeMoney.Application.Modules.Purchases.Services.CoursePurchaseNotifier>();
+        services.AddScoped<ByeMoney.Application.Modules.Purchases.Notifications.Interfaces.IOrderNotificationPublisher, ByeMoney.Application.Modules.Purchases.Notifications.Services.OrderNotificationPublisher>();
 
         return services;
     }

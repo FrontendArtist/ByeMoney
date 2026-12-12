@@ -1,3 +1,4 @@
+using ByeMoney.Application.Modules.Purchases.Notifications.Interfaces;
 using ByeMoney.Application.Modules.Wallet.DTOs;
 using ByeMoney.Domain.Common.Generic;
 using ByeMoney.Application.Common.Interfaces;
@@ -9,6 +10,7 @@ using ByeMoney.Application.Modules.Wallet.Interfaces;
 using ByeMoney.Application.Resources;
 using ByeMoney.Domain.Common;
 using ByeMoney.Domain.Modules.Identity.Users;
+using ByeMoney.Domain.Modules.Wallet;
 using ByeMoney.Domain.Modules.Wallet.Ledgers;
 using ByeMoney.Domain.Modules.Wallet.TopUps;
 using ByeMoney.Domain.Resources;
@@ -25,7 +27,8 @@ public sealed class GatewayTopUpService(
     INoorCreditService noorCreditService,
     IUnitOfWork unitOfWork,
     IPublisher publisher,
-    IServiceScopeFactory scopeFactory) : IGatewayTopUpService
+    IServiceScopeFactory scopeFactory,
+    IOrderNotificationPublisher? notificationPublisher = null) : IGatewayTopUpService
 {
     private static GatewayReviewState ReviewState(TopUpRequest topUp) => new(
         topUp.ClientReferenceCode, topUp.ReviewCaseId!, topUp.Status.ToString(),
@@ -90,6 +93,11 @@ public sealed class GatewayTopUpService(
                 freshPrior.OutcomeCode == outcomeCode && freshPrior.FinancialReferenceId == expectedFinancialRef)
                 return Result<GatewayReviewState>.Success(ReviewState(fresh));
             return Result<GatewayReviewState>.Conflict(DomainErrors.TopUpRequest_ReviewConflict, GatewayTopUpErrorCodes.ReviewConflict);
+        }
+        if (IsOrderLinkedTarheElahi(topUp))
+        {
+            await notificationPublisher!.NotifyOrderReviewResolvedAsync(
+                topUp.UserId.Value, topUp.ScopeId, topUp.CartId, topUp.Id.Value, caseId, outcomeCode, ct);
         }
         return Result<GatewayReviewState>.Success(ReviewState(topUp));
     }
@@ -158,6 +166,11 @@ public sealed class GatewayTopUpService(
         try
         {
             await unitOfWork.SaveChangesAsync(ct);
+            if (IsOrderLinkedTarheElahi(topUp))
+            {
+                await notificationPublisher!.NotifyOrderPaymentUnderReviewAsync(
+                    topUp.UserId.Value, topUp.ScopeId, topUp.CartId, topUp.Id.Value, caseId, ct);
+            }
             return Result<GatewayReviewState>.Success(ReviewState(topUp));
         }
         catch (DbUpdateConcurrencyException)
@@ -197,6 +210,11 @@ public sealed class GatewayTopUpService(
                 return await ResolveAfterConcurrencyAsync(clientReferenceCode, caseId,
                     outcomeCode, financialReferenceId, ct);
             }
+            if (IsOrderLinkedTarheElahi(topUp))
+            {
+                await notificationPublisher!.NotifyOrderReviewResolvedAsync(
+                    topUp.UserId.Value, topUp.ScopeId, topUp.CartId, topUp.Id.Value, caseId, outcomeCode, ct);
+            }
         }
         return Result<GatewayReviewState>.Success(ReviewState(topUp));
     }
@@ -229,6 +247,12 @@ public sealed class GatewayTopUpService(
             {
                 return Result<GatewayReviewState>.Conflict(DomainErrors.TopUpRequest_ReviewConflict,
                     GatewayTopUpErrorCodes.ReviewConflict);
+            }
+
+            if (IsOrderLinkedTarheElahi(fresh))
+            {
+                await notificationPublisher!.NotifyOrderPaymentUnderReviewAsync(
+                    fresh.UserId.Value, fresh.ScopeId, fresh.CartId, fresh.Id.Value, caseId, ct);
             }
         }
         return Result<GatewayReviewState>.Success(ReviewState(fresh));
@@ -332,10 +356,26 @@ public sealed class GatewayTopUpService(
             var saveResult = await SaveTopUpAsync(topUp, ct);
             if (saveResult.IsFailure)
                 return saveResult;
+
+            if (command.Kind is GatewayResultKinds.Unpaid or GatewayResultKinds.ReverseSucceeded &&
+                IsOrderLinkedTarheElahi(topUp))
+            {
+                await notificationPublisher!.NotifyOrderPaymentFailedAsync(
+                    topUp.UserId.Value,
+                    topUp.ScopeId,
+                    topUp.CartId,
+                    topUp.Id.Value,
+                    reversed: command.Kind == GatewayResultKinds.ReverseSucceeded,
+                    ct);
+            }
         }
 
         return Result.Success();
     }
+
+    private bool IsOrderLinkedTarheElahi(TopUpRequest topUp) =>
+        notificationPublisher is not null &&
+        topUp.IsOrderLinkedForScope(FinancialScope.TarheElahi);
 
     private async Task<Result> SaveTopUpAsync(TopUpRequest topUp, CancellationToken ct)
     {

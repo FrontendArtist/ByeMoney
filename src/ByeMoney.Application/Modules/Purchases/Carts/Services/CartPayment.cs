@@ -1,3 +1,4 @@
+using ByeMoney.Application.Modules.Purchases.Carts.Constants;
 using ByeMoney.Application.Modules.Purchases.Carts.DTOs;
 using ByeMoney.Application.Modules.Wallet.DTOs;
 using ByeMoney.Domain.Common.Exceptions;
@@ -22,6 +23,11 @@ public static class CartPayment
         if (cart.Status is not (CartStatus.Ready or CartStatus.AwaitingTopUp))
         {
             throw new InvalidOperationException();
+        }
+
+        if (!cart.CanFreezeSalesSnapshot())
+        {
+            throw new DomainException(CartErrors.StaleQuote);
         }
 
         if (cart.Total < 0 ||
@@ -92,7 +98,12 @@ public static class CartPayment
                     item.PriceInNoor,
                     amount,
                     cart.ScopeId,
-                    parcel);
+                    parcel,
+                    referenceRate,
+                    item.ItemDiscountInNoor,
+                    item.CouponDiscountInNoor,
+                    item.UnitSupplyCostAmount,
+                    item.UnitSupplyCostCurrency);
 
                 if (amount == 0)
                 {

@@ -1,6 +1,7 @@
 using ByeMoney.Application.Modules.Purchases.Carts.Constants;
 using ByeMoney.Application.Modules.Purchases.Carts.Interfaces;
 using ByeMoney.Application.Modules.Purchases.Carts.Services;
+using ByeMoney.Application.Modules.Purchases.Notifications.Interfaces;
 using ByeMoney.Application.Modules.Purchases.PhysicalCancellations.Constants;
 using ByeMoney.Application.Modules.Purchases.PhysicalCancellations.DTOs;
 using ByeMoney.Application.Modules.Purchases.PhysicalCancellations.Interfaces;
@@ -25,7 +26,8 @@ public sealed class PhysicalCancellationService(
     ICartStore carts,
     CartService cartService,
     INoorCreditService noorCredit,
-    PhysicalRestockService restock)
+    PhysicalRestockService restock,
+    IOrderNotificationPublisher? notificationPublisher = null)
 {
     public async Task<Result<PhysicalCancellationPreviewResponse>> PreviewForBuyerAsync(
         Guid buyerId, Guid cartId, CancellationToken ct)
@@ -87,7 +89,7 @@ public sealed class PhysicalCancellationService(
                     string.Equals(x.Reason, normalizedReason, StringComparison.Ordinal));
                 var replay = await ReplayAsync(existingPaid, sameOperation, ct);
                 return replay.IsSuccess
-                    ? Result<BuyerCancellationStep>.Success(new BuyerCancellationStep(replay.Value, false))
+                    ? Result<BuyerCancellationStep>.Success(new BuyerCancellationStep(replay.Value, false, false, string.Empty))
                     : Copy<BuyerCancellationStep>(replay);
             }
 
@@ -108,7 +110,12 @@ public sealed class PhysicalCancellationService(
                     currentCart.Status != CartStatus.Paid &&
                     currentCart.ReservationId == existingUnpaid.ReservationId;
                 return Result<BuyerCancellationStep>.Success(
-                    new BuyerCancellationStep(ReservationReleasedResponse(operationId, cartId), needsRelease));
+                    new BuyerCancellationStep(ReservationReleasedResponse(operationId, cartId), needsRelease, false, string.Empty));
+            }
+
+            if (await store.IsOperationIdUsedElsewhereAsync(operationId, ct))
+            {
+                return ConflictResult<BuyerCancellationStep>();
             }
 
             var cart = VisibleCart(await store.FindCartAsync(cartId, ct));
@@ -124,7 +131,7 @@ public sealed class PhysicalCancellationService(
                     operationId, cart.Id, cart.ReservationId, new UserId(buyerId), normalizedReason);
                 store.AddReservationCancellation(reservationCancellation);
                 return Result<BuyerCancellationStep>.Success(
-                    new BuyerCancellationStep(ReservationReleasedResponse(operationId, cartId), true));
+                    new BuyerCancellationStep(ReservationReleasedResponse(operationId, cartId), true, false, string.Empty));
             }
 
             var purchases = await store.GetPurchasesAsync(cartId, ct);
@@ -132,7 +139,7 @@ public sealed class PhysicalCancellationService(
             var applied = await ApplyAsync(
                 plan, buyerId, operationId, PhysicalCancellationActor.Buyer, new UserId(buyerId), normalizedReason, ct);
             return applied.IsSuccess
-                ? Result<BuyerCancellationStep>.Success(new BuyerCancellationStep(applied.Value, false))
+                ? Result<BuyerCancellationStep>.Success(new BuyerCancellationStep(applied.Value, false, true, cart.ScopeId))
                 : Copy<BuyerCancellationStep>(applied);
         }, ct);
 
@@ -162,7 +169,21 @@ public sealed class PhysicalCancellationService(
             return Result<PhysicalCancellationResponse>.Success(step.Response);
         }
 
-        return await RestockAfterCommitAsync(Result<PhysicalCancellationResponse>.Success(step.Response), ct);
+        var finalResult = await RestockAfterCommitAsync(Result<PhysicalCancellationResponse>.Success(step.Response), ct);
+        if (finalResult.IsSuccess && step.NewlyAppliedPaid && notificationPublisher is not null)
+        {
+            await notificationPublisher.NotifyPhysicalCancelledAsync(
+                buyerId,
+                step.ScopeId,
+                cartId,
+                operationId,
+                byAdmin: false,
+                normalizedReason,
+                refundAmountNoor: finalResult.Value.TotalRefundInNoor,
+                ct: ct);
+        }
+
+        return finalResult;
     }
 
     public async Task<Result<PhysicalCancellationResponse>> CancelForAdminAsync(
@@ -175,6 +196,10 @@ public sealed class PhysicalCancellationService(
         }
 
         var normalizedReason = reason.Trim();
+        var newlyApplied = false;
+        var scopeId = string.Empty;
+        var isPartial = false;
+        string? itemTitle = null;
         var result = await store.ExecuteAsync(owner.BuyerId, owner.CartId, async () =>
         {
             var existing = await store.GetOperationAsync(operationId, ct);
@@ -190,7 +215,7 @@ public sealed class PhysicalCancellationService(
             }
 
             var existingUnpaid = await store.GetReservationCancellationAsync(operationId, ct);
-            if (existingUnpaid is not null)
+            if (existingUnpaid is not null || await store.IsOperationIdUsedElsewhereAsync(operationId, ct))
             {
                 return ConflictResult<PhysicalCancellationResponse>();
             }
@@ -200,11 +225,36 @@ public sealed class PhysicalCancellationService(
             if (cart?.ScopeId != FinancialScope.TarheElahi || !IsVisiblePurchase(purchases, purchaseId))
                 return NotFound<PhysicalCancellationResponse>();
             var plan = await PlanAsync(cart, purchases, AdminTargets(purchases, purchaseId, quantity), ct);
-            return await ApplyAsync(
+            var applied = await ApplyAsync(
                 plan, owner.BuyerId, operationId, PhysicalCancellationActor.Admin, new UserId(adminId), normalizedReason, ct);
+            if (applied.IsSuccess)
+            {
+                newlyApplied = true;
+                scopeId = cart.ScopeId;
+                isPartial = purchases.Any(p => p.RemainingQuantity > 0);
+                itemTitle = purchases.FirstOrDefault(p => p.Id.Value == purchaseId)?.ProductTitle;
+            }
+            return applied;
         }, ct);
 
-        return await RestockAfterCommitAsync(result, ct);
+        var finalResult = await RestockAfterCommitAsync(result, ct);
+        if (finalResult.IsSuccess && newlyApplied && notificationPublisher is not null)
+        {
+            await notificationPublisher.NotifyPhysicalCancelledAsync(
+                owner.BuyerId,
+                scopeId,
+                owner.CartId,
+                operationId,
+                byAdmin: true,
+                normalizedReason,
+                isPartial: isPartial,
+                itemTitle: itemTitle,
+                cancelledQuantity: quantity,
+                refundAmountNoor: finalResult.Value.TotalRefundInNoor,
+                ct: ct);
+        }
+
+        return finalResult;
     }
 
     /// <summary>
@@ -442,5 +492,9 @@ public sealed class PhysicalCancellationService(
         new(operationId, cartId, nameof(PhysicalCancellationOutcome.ReservationReleased),
             nameof(PhysicalCancellationActor.Buyer), [], 0m, 0m, 0m, null);
 
-    private sealed record BuyerCancellationStep(PhysicalCancellationResponse Response, bool NeedsReservationRelease);
+    private sealed record BuyerCancellationStep(
+        PhysicalCancellationResponse Response,
+        bool NeedsReservationRelease,
+        bool NewlyAppliedPaid,
+        string ScopeId);
 }

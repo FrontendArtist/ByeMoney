@@ -2,6 +2,7 @@ using ByeMoney.Application.Common.Interfaces;
 using ByeMoney.Application.Modules.Purchases.Commands.RefreshPhysicalShipment;
 using ByeMoney.Application.Modules.Purchases.Delivery.Interfaces;
 using ByeMoney.Application.Modules.Purchases.Delivery.Services;
+using ByeMoney.Application.Modules.Purchases.Notifications.Interfaces;
 using ByeMoney.Application.Modules.Purchases.Orders.Interfaces;
 using ByeMoney.Application.Modules.Purchases.PhysicalCancellations.Interfaces;
 using ByeMoney.Application.Resources;
@@ -23,7 +24,8 @@ public sealed class CreatePhysicalShipmentCommandHandler(
     IEnumerable<IShipmentProviderClient> shipmentClients,
     IUnitOfWork unitOfWork,
     IShippingOriginCityReader? originCities = null,
-    IShippingCollectionReader? collectionTypes = null) :
+    IShippingCollectionReader? collectionTypes = null,
+    IOrderNotificationPublisher? notificationPublisher = null) :
     IRequestHandler<CreatePhysicalShipmentCommand, CreatePhysicalShipmentResponse>
 {
     /// <summary>
@@ -89,7 +91,14 @@ public sealed class CreatePhysicalShipmentCommandHandler(
                     : createResult.ErrorMessage);
         }
 
-        return await CommitResultAsync(request.CartId, claimed.Lines, client, createResult, owner, ct);
+        var commit = await CommitResultAsync(request.CartId, claimed.Lines, client, createResult, owner, ct);
+        if (commit.Response.DeliveryStatus == nameof(PhysicalDeliveryStatus.Shipped) && notificationPublisher is not null)
+        {
+            await notificationPublisher.NotifyOrderShippedAsync(
+                owner.BuyerId, commit.ScopeId, request.CartId, commit.Response.TrackingCode, ct);
+        }
+
+        return commit.Response;
     }
 
     /// <summary>
@@ -183,7 +192,7 @@ public sealed class CreatePhysicalShipmentCommandHandler(
     /// ثبت نتیجه روی همهٔ اقلامی که در رزرو بودند. قلمی که در این فاصله کامل لغو شده
     /// ارجاع مرسوله را می‌گیرد تا مرسوله گم نشود، ولی «ارسال‌شده» نمی‌شود.
     /// </summary>
-    private async Task<CreatePhysicalShipmentResponse> CommitResultAsync(
+    private async Task<CommitOutcome> CommitResultAsync(
         Guid cartId,
         IReadOnlyList<ClaimedLine> claimed,
         IShipmentProviderClient client,
@@ -259,6 +268,8 @@ public sealed class CreatePhysicalShipmentCommandHandler(
             }
 
             await unitOfWork.SaveChangesAsync(ct);
+            await deliveryStore.RecordActualCarrierCostAsync(
+                cartId, createResult.ActualCarrierCostIrr, createResult.ActualCarrierCostCurrency, now, ct);
 
             var representative = targets.FirstOrDefault(item => item.RemainingQuantity > 0) ?? targets[0];
             var warning = cancelledAny
@@ -279,7 +290,7 @@ public sealed class CreatePhysicalShipmentCommandHandler(
                         ? nameof(ShipmentCreateOutcome.PendingPayment)
                         : nameof(PhysicalShipmentRefreshOutcome.AwaitingTrackingCode);
 
-            return new CreatePhysicalShipmentResponse(
+            var response = new CreatePhysicalShipmentResponse(
                 cartId,
                 representative.DeliveryStatus.ToString(),
                 representative.ShippedAtUtc,
@@ -289,6 +300,8 @@ public sealed class CreatePhysicalShipmentCommandHandler(
                 outcome,
                 warning,
                 representative.CarrierPaymentPendingSinceUtc);
+
+            return new CommitOutcome(response, representative.ScopeId);
         }, ct);
 
     private static List<PhysicalProductPurchase> ActiveItems(
@@ -358,4 +371,6 @@ public sealed class CreatePhysicalShipmentCommandHandler(
     private sealed record ClaimedLine(Guid PurchaseId, int Quantity);
 
     private sealed record ShipmentClaim(IReadOnlyList<ClaimedLine> Lines, ShipmentParcelDetails Parcel);
+
+    private sealed record CommitOutcome(CreatePhysicalShipmentResponse Response, string ScopeId);
 }

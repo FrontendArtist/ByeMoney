@@ -87,7 +87,15 @@ public class PhysicalProductPurchaseConfiguration : IEntityTypeConfiguration<Phy
             parcel.Property(x => x.BoxTypeId).HasColumnName("ParcelBoxTypeId");
         });
         builder.Property(x => x.UnitPriceInNoor).HasPrecision(18, 4).IsRequired();
+        builder.Property(x => x.ItemDiscountInNoor).HasPrecision(18, 4);
+        builder.Property(x => x.CouponDiscountInNoor).HasPrecision(18, 4);
+        builder.Property(x => x.UnitSupplyCostAmount).HasPrecision(18, 4);
+        builder.Property(x => x.UnitSupplyCostCurrency).HasMaxLength(10);
         builder.Property(x => x.PaidAmountInNoor).HasPrecision(18, 4).IsRequired();
+        builder.Property(x => x.ReferenceRialPerNoorAtPurchaseTime)
+            .HasColumnName("ReferenceRialPerNoorAtPurchaseTime")
+            .HasPrecision(18, 0)
+            .IsRequired(false);
         builder.Property(x => x.RegularAmountInNoor).HasPrecision(18, 4);
         builder.Property(x => x.GiftAmountInNoor).HasPrecision(18, 4);
         builder.Property(x => x.LedgerTransactionId);
@@ -115,6 +123,7 @@ public class PhysicalProductPurchaseConfiguration : IEntityTypeConfiguration<Phy
             .HasMaxLength(PhysicalProductPurchase.CarrierReturnResolutionNoteMaxLength);
         builder.Property(x => x.CarrierAlertResolvedAtUtc);
         builder.Property(x => x.CarrierAlertResolvedByUserId);
+        builder.Property(x => x.ClosedParcelRefundedAtUtc);
         builder.Property(x => x.TrackingUrl).HasMaxLength(PhysicalProductPurchase.TrackingUrlMaxLength);
         builder.Property(x => x.TrackingCode).HasMaxLength(PhysicalProductPurchase.TrackingCodeMaxLength);
         builder.Property(x => x.TrackingProvider).HasMaxLength(PhysicalProductPurchase.TrackingProviderMaxLength);

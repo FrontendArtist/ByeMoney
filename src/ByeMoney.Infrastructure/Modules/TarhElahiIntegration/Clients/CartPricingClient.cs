@@ -109,7 +109,9 @@ public sealed class CartPricingClient(HttpClient http) : ICartPricingClient
                 x.Type,
                 x.ParentExternalId,
                 x.Quantity,
-                ToParcel(x)))
+                ToParcel(x),
+                NormalizeSupplyCostAmount(x.UnitSupplyCostAmount),
+                NormalizeSupplyCostCurrency(x.UnitSupplyCostAmount, x.UnitSupplyCostCurrency)))
             .ToArray();
 
         var hasProduct = items.Any(x => x.Type == ProductItemType.Product);
@@ -140,7 +142,28 @@ public sealed class CartPricingClient(HttpClient http) : ICartPricingClient
             address,
             hasProduct ? originId : null,
             hasProduct ? originLabel : null,
-            hasProduct ? wire.ShippingOriginCityId : null);
+            hasProduct ? wire.ShippingOriginCityId : null,
+            hasProduct ? wire.PackagingAmountInNoor : 0m,
+            hasProduct ? wire.EstimatedCarrierCostIrr : null);
+    }
+
+    private static decimal? NormalizeSupplyCostAmount(decimal? amount) =>
+        amount is >= 0 ? amount : null;
+
+    private static string? NormalizeSupplyCostCurrency(decimal? amount, string? currency)
+    {
+        if (amount is null or < 0)
+        {
+            return null;
+        }
+
+        if (string.IsNullOrWhiteSpace(currency))
+        {
+            return "IRR";
+        }
+
+        var normalized = currency.Trim().ToUpperInvariant();
+        return normalized.Length <= 10 ? normalized : normalized[..10];
     }
 
     /// <summary>
@@ -225,10 +248,22 @@ public sealed class CartPricingClient(HttpClient http) : ICartPricingClient
                 return CartStockFailure<T>.Create(stock);
             }
 
+            var reason = string.IsNullOrWhiteSpace(body?.Reason) ? null : body.Reason.Trim();
+
             var parcel = ParcelGapLine(body?.LineError);
             if (parcel is not null && !string.IsNullOrWhiteSpace(body?.Error))
             {
-                return CartConflictLineFailure<T>.Create(body!.Error!, parcel);
+                return CartConflictLineFailure<T>.Create(body!.Error!.Trim(), parcel, reason);
+            }
+
+            if (!string.IsNullOrWhiteSpace(body?.Error))
+            {
+                var line = ConflictLine(body!.LineError);
+                return line is not null
+                    ? CartConflictLineFailure<T>.Create(body.Error!.Trim(), line, reason)
+                    : reason is not null
+                        ? CartConflictReasonFailure<T>.Create(body.Error!.Trim(), reason)
+                        : Result<T>.Conflict(body.Error!.Trim(), CartErrorCodes.Conflict);
             }
         }
 
@@ -281,6 +316,20 @@ public sealed class CartPricingClient(HttpClient http) : ICartPricingClient
         }
 
         return new CartLineError(line.ExternalId, line.Reason!, Type: line.Type, Quantity: quantity);
+    }
+
+    private static CartLineError? ConflictLine(TarhElahiCartLineError? line)
+    {
+        if (line is null ||
+            string.IsNullOrWhiteSpace(line.ExternalId) ||
+            string.IsNullOrWhiteSpace(line.Reason))
+        {
+            return null;
+        }
+
+        var type = string.IsNullOrWhiteSpace(line.Type) ? null : line.Type.Trim();
+        var quantity = line.Quantity is int q && q >= 1 ? q : (int?)null;
+        return new CartLineError(line.ExternalId.Trim(), line.Reason.Trim(), Type: type, Quantity: quantity);
     }
 
     private static Result<T> Failure<T>(HttpStatusCode status) => status switch

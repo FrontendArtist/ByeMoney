@@ -25,9 +25,13 @@
 | AdminAssistedTopUp | `POST` | `/api/admin/topups/assisted` | نیازمند پالیسی `RequireTopUpReview` | `TopUp.Review` |
 | AdminCartOrders | `POST` | `/api/admin/carts/orders` | نیازمند پالیسی `RequireCoursesManage` | `Courses.Manage` |
 | AdminCartOrders | `POST` | `/api/admin/carts/{cartId:guid}/shipments` | نیازمند پالیسی `RequireCoursesManage` | `Courses.Manage` |
+| AdminFinancialReports | `GET` | `/api/admin/reports/physical-order-margins` | نیازمند پالیسی `RequireFinancialReportsView` | `Reports.Financial.View` |
+| AdminFinancialReports | `GET` | `/api/admin/reports/product-sales-lines` | نیازمند پالیسی `RequireFinancialReportsView` | `Reports.Financial.View` |
+| AdminFinancialReports | `GET` | `/api/admin/reports/sales-profit-summary` | نیازمند پالیسی `RequireFinancialReportsView` | `Reports.Financial.View` |
 | AdminGatewayReview | `GET` | `/api/admin/topups/gateway-reviews/{clientReferenceCode}` | نیازمند پالیسی `RequireTopUpReview` | `TopUp.Review` |
 | AdminGatewayReview | `POST` | `/api/admin/topups/gateway-reviews/resolve` | نیازمند پالیسی `RequireTopUpReview` | `TopUp.Review` |
 | AdminGift | `POST` | `/api/admin/noor-gifts` | نیازمند پالیسی `RequireNoorGift` | `Noor.Gift` |
+| AdminLedger | `GET` | `/api/admin/ledger/transactions` | نیازمند پالیسی `RequireWalletView` | `Wallet.View` |
 | AdminNoorWithdrawals | `POST` | `/api/admin/noor-withdrawals` | نیازمند پالیسی `RequireNoorWithdraw` | `Noor.Withdraw` |
 | AdminNoorWithdrawals | `GET` | `/api/admin/noor-withdrawals/{withdrawalId:guid}` | نیازمند پالیسی `RequireNoorWithdraw` | `Noor.Withdraw` |
 | AdminNoorWithdrawals | `GET` | `/api/admin/noor-withdrawals` | نیازمند پالیسی `RequireNoorWithdraw` | `Noor.Withdraw` |
@@ -35,6 +39,7 @@
 | AdminNoorWithdrawals | `GET` | `/api/admin/noor-withdrawals/{withdrawalId:guid}/receipt` | نیازمند پالیسی `RequireNoorWithdraw` | `Noor.Withdraw` |
 | AdminNoorWithdrawals | `GET` | `/api/admin/noor-withdrawals/refundable-topups` | نیازمند پالیسی `RequireNoorWithdraw` | `Noor.Withdraw` |
 | AdminNoorWithdrawals | `POST` | `/api/admin/noor-withdrawals/{withdrawalId:guid}/reverse` | نیازمند پالیسی `RequireNoorWithdraw` | `Noor.Withdraw` |
+| AdminOrders | `GET` | `/api/admin/orders/counts` | نیازمند پالیسی `RequirePurchasesView` | `Purchases.View` |
 | AdminOrders | `GET` | `/api/admin/orders/{orderId}` | نیازمند پالیسی `RequirePurchasesView` | `Purchases.View` |
 | AdminOrders | `GET` | `/api/admin/orders` | نیازمند پالیسی `RequirePurchasesView` | `Purchases.View` |
 | AdminOrders | `GET` | `/api/admin/orders/{orderId}/receipt` | نیازمند پالیسی `RequirePurchasesView` | `Purchases.View` |
@@ -45,6 +50,7 @@
 | AdminPhysicalCancellations | `POST` | `/api/admin/physical-purchases/{purchaseId:guid}/cancel` | نیازمند پالیسی `RequireNoorInject` | `Noor.Inject` |
 | AdminPhysicalCancellations | `GET` | `/api/admin/physical-purchases/pending-restocks` | نیازمند پالیسی `RequireNoorInject` | `Noor.Inject` |
 | AdminPhysicalCancellations | `GET` | `/api/admin/physical-purchases/{purchaseId:guid}/cancellation-preview` | نیازمند پالیسی `RequireNoorInject` | `Noor.Inject` |
+| AdminPhysicalCancellations | `POST` | `/api/admin/physical-purchases/{purchaseId:guid}/closed-parcel-refund` | نیازمند پالیسی `RequireNoorInject` | `Noor.Inject` |
 | AdminPhysicalCancellations | `POST` | `/api/admin/physical-purchases/restocks/{operationId:guid}/resolve` | نیازمند پالیسی `RequireNoorInject` | `Noor.Inject` |
 | AdminPhysicalCancellations | `POST` | `/api/admin/physical-purchases/restocks/{operationId:guid}/retry` | نیازمند پالیسی `RequireNoorInject` | `Noor.Inject` |
 | AdminPhysicalPurchases | `POST` | `/api/admin/physical-purchases/{purchaseId:guid}/shipments/refresh` | نیازمند پالیسی `RequireCoursesManage` | `Courses.Manage` |
@@ -60,6 +66,7 @@
 | Auth | `POST` | `/api/auth/sync` | احراز هویت شده (JWT) | — |
 | Carts | `POST` | `/api/carts/{cartId:guid}/cancel` | احراز هویت شده (JWT) | — |
 | Carts | `GET` | `/api/carts/{cartId:guid}` | احراز هویت شده (JWT) | — |
+| Carts | `GET` | `/api/carts/active` | احراز هویت شده (JWT) | — |
 | Carts | `POST` | `/api/carts/checkout` | احراز هویت شده (JWT) | — |
 | Carts | `POST` | `/api/carts/{cartId:guid}/purchase` | احراز هویت شده (JWT) | — |
 | Carts | `POST` | `/api/carts/{cartId:guid}/topup` | احراز هویت شده (JWT) | — |

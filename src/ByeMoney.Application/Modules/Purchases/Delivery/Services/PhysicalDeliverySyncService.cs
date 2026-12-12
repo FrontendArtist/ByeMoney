@@ -1,6 +1,7 @@
 using ByeMoney.Application.Common.Interfaces;
 using ByeMoney.Application.Modules.Purchases.Delivery.DTOs;
 using ByeMoney.Application.Modules.Purchases.Delivery.Interfaces;
+using ByeMoney.Application.Modules.Purchases.Notifications.Interfaces;
 using ByeMoney.Application.Modules.Purchases.Orders.Interfaces;
 using ByeMoney.Domain.Modules.Purchases;
 using Microsoft.Extensions.Logging;
@@ -18,7 +19,8 @@ public sealed class PhysicalDeliverySyncService(
     IUnitOfWork unitOfWork,
     IEnumerable<ITrackingProviderClient> trackingClients,
     PhysicalDeliverySettings settings,
-    ILogger<PhysicalDeliverySyncService> logger)
+    ILogger<PhysicalDeliverySyncService> logger,
+    IOrderNotificationPublisher? notificationPublisher = null)
 {
     public const int BatchSize = 50;
 
@@ -152,15 +154,17 @@ public sealed class PhysicalDeliverySyncService(
                 continue;
             }
 
-            var promotedNow = await store.ExecuteLockedAsync(sample.BuyerId, sample.CartId, async () =>
+            var (promotedNow, scopeId) = await store.ExecuteLockedAsync(sample.BuyerId, sample.CartId, async () =>
             {
                 var targets = await LoadParcelTargetsAsync(group, ct);
                 var ids = new List<Guid>();
                 var changed = false;
+                var resolvedScopeId = string.Empty;
                 foreach (var purchase in targets)
                 {
                     if (purchase.DeliveryStatus != PhysicalDeliveryStatus.Preparing ||
-                        purchase.RemainingQuantity == 0)
+                        purchase.RemainingQuantity == 0 ||
+                        purchase.HasClosedParcelRefund)
                     {
                         continue;
                     }
@@ -178,6 +182,7 @@ public sealed class PhysicalDeliverySyncService(
                     purchase.RememberTrackingUrl(result.TrackingUrl);
                     repository.Update(purchase);
                     ids.Add(purchase.Id.Value);
+                    resolvedScopeId = purchase.ScopeId;
                     changed = true;
                 }
 
@@ -186,12 +191,18 @@ public sealed class PhysicalDeliverySyncService(
                     await unitOfWork.SaveChangesAsync(ct);
                 }
 
-                return ids;
+                return (ids, resolvedScopeId);
             }, ct);
 
             foreach (var id in promotedNow)
             {
                 promoted.Add(id);
+            }
+
+            if (promotedNow.Count > 0 && notificationPublisher is not null)
+            {
+                await notificationPublisher.NotifyOrderShippedAsync(
+                    sample.BuyerId, scopeId, sample.CartId, result.TrackingCode, ct);
             }
         }
 
@@ -208,13 +219,16 @@ public sealed class PhysicalDeliverySyncService(
         ParcelPollGroup group, string provider, CancellationToken ct)
     {
         var sample = group.Sample;
-        var changed = await store.ExecuteLockedAsync(sample.BuyerId, sample.CartId, async () =>
+        var (changed, scopeId) = await store.ExecuteLockedAsync(sample.BuyerId, sample.CartId, async () =>
         {
             var now = DateTime.UtcNow;
             var count = 0;
+            var resolvedScopeId = string.Empty;
             foreach (var purchase in await LoadParcelTargetsAsync(group, ct))
             {
-                if (purchase.CarrierReturnedAtUtc.HasValue || purchase.RemainingQuantity == 0)
+                if (purchase.CarrierReturnedAtUtc.HasValue ||
+                    purchase.RemainingQuantity == 0 ||
+                    purchase.HasClosedParcelRefund)
                 {
                     continue;
                 }
@@ -229,6 +243,7 @@ public sealed class PhysicalDeliverySyncService(
 
                 purchase.MarkCarrierReturned(now);
                 repository.Update(purchase);
+                resolvedScopeId = purchase.ScopeId;
                 count++;
             }
 
@@ -237,7 +252,7 @@ public sealed class PhysicalDeliverySyncService(
                 await unitOfWork.SaveChangesAsync(ct);
             }
 
-            return count;
+            return (count, resolvedScopeId);
         }, ct);
 
         if (changed > 0)
@@ -245,6 +260,11 @@ public sealed class PhysicalDeliverySyncService(
             logger.LogWarning(
                 "{Provider} tracking returned for purchase {PurchaseId} (reference {Reference}); settlement blocked until manual review.",
                 provider, sample.PurchaseId, sample.ProviderParcelId);
+            if (notificationPublisher is not null)
+            {
+                await notificationPublisher.NotifyCarrierReturnedAsync(
+                    sample.BuyerId, scopeId, sample.CartId, ct);
+            }
         }
 
         return changed;
@@ -254,28 +274,36 @@ public sealed class PhysicalDeliverySyncService(
         IReadOnlyList<PhysicalDeliveryCandidate> candidates, string source, CancellationToken ct)
     {
         var delivered = 0;
+        var deliveredCarts = new Dictionary<Guid, (Guid BuyerId, string ScopeId)>();
         foreach (var candidate in candidates)
         {
-            var changed = await store.ExecuteLockedAsync(candidate.BuyerId, candidate.CartId, async () =>
+            var (changed, scopeId) = await store.ExecuteLockedAsync(candidate.BuyerId, candidate.CartId, async () =>
             {
                 var purchase = await repository.GetByIdAsync(
                     new PhysicalProductPurchaseId(candidate.PurchaseId), ct);
                 if (purchase is null ||
                     purchase.DeliveryStatus != PhysicalDeliveryStatus.Shipped ||
                     purchase.CarrierReturnedAtUtc.HasValue ||
-                    purchase.ExcludedFromAutomaticDeliveryByAlert)
+                    purchase.ExcludedFromAutomaticDeliveryByAlert ||
+                    purchase.HasClosedParcelRefund)
                 {
-                    return 0;
+                    return (0, string.Empty);
                 }
 
                 purchase.MarkDelivered();
                 repository.Update(purchase);
                 await unitOfWork.SaveChangesAsync(ct);
-                return 1;
+                return (1, purchase.ScopeId);
             }, ct);
 
             delivered += changed;
+            if (changed > 0)
+            {
+                deliveredCarts.TryAdd(candidate.CartId, (candidate.BuyerId, scopeId));
+            }
         }
+
+        await NotifyDeliveredCartsIfCompleteAsync(deliveredCarts, ct);
 
         if (delivered > 0)
         {
@@ -289,24 +317,28 @@ public sealed class PhysicalDeliverySyncService(
         IReadOnlyList<ParcelPollGroup> groups, CancellationToken ct)
     {
         var delivered = 0;
+        var deliveredCarts = new Dictionary<Guid, (Guid BuyerId, string ScopeId)>();
         foreach (var group in groups)
         {
             var sample = group.Sample;
-            delivered += await store.ExecuteLockedAsync(sample.BuyerId, sample.CartId, async () =>
+            var (groupDelivered, scopeId) = await store.ExecuteLockedAsync(sample.BuyerId, sample.CartId, async () =>
             {
                 var nowCount = 0;
+                var resolvedScopeId = string.Empty;
                 foreach (var purchase in await LoadParcelTargetsAsync(group, ct))
                 {
                     if (purchase.DeliveryStatus != PhysicalDeliveryStatus.Shipped ||
                         purchase.RemainingQuantity == 0 ||
                         purchase.CarrierReturnedAtUtc.HasValue ||
-                        purchase.ExcludedFromAutomaticDeliveryByAlert)
+                        purchase.ExcludedFromAutomaticDeliveryByAlert ||
+                        purchase.HasClosedParcelRefund)
                     {
                         continue;
                     }
 
                     purchase.MarkDelivered();
                     repository.Update(purchase);
+                    resolvedScopeId = purchase.ScopeId;
                     nowCount++;
                 }
 
@@ -315,9 +347,17 @@ public sealed class PhysicalDeliverySyncService(
                     await unitOfWork.SaveChangesAsync(ct);
                 }
 
-                return nowCount;
+                return (nowCount, resolvedScopeId);
             }, ct);
+
+            delivered += groupDelivered;
+            if (groupDelivered > 0)
+            {
+                deliveredCarts.TryAdd(sample.CartId, (sample.BuyerId, scopeId));
+            }
         }
+
+        await NotifyDeliveredCartsIfCompleteAsync(deliveredCarts, ct);
 
         if (delivered > 0)
         {
@@ -326,6 +366,28 @@ public sealed class PhysicalDeliverySyncService(
         }
 
         return delivered;
+    }
+
+    private async Task NotifyDeliveredCartsIfCompleteAsync(
+        Dictionary<Guid, (Guid BuyerId, string ScopeId)> deliveredCarts, CancellationToken ct)
+    {
+        if (notificationPublisher is null || deliveredCarts.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var (cartId, (buyerId, scopeId)) in deliveredCarts)
+        {
+            var cartPurchases = await store.GetPurchasesAsync(cartId, ct);
+            var activePurchases = cartPurchases.Where(p => p.RemainingQuantity > 0).ToList();
+            var allDelivered = cartPurchases.Count == 0 ||
+                (activePurchases.Count > 0 && activePurchases.All(p => p.DeliveryStatus == PhysicalDeliveryStatus.Delivered));
+
+            if (allDelivered)
+            {
+                await notificationPublisher.NotifyOrderDeliveredAsync(buyerId, scopeId, cartId, ct);
+            }
+        }
     }
 
     private static bool LeavesPreparingUnchanged(TrackingResult result) =>
@@ -358,7 +420,9 @@ public sealed class PhysicalDeliverySyncService(
             var count = 0;
             foreach (var purchase in await LoadParcelTargetsAsync(group, ct))
             {
-                if (purchase.CarrierAlertCode.HasValue || purchase.RemainingQuantity == 0)
+                if (purchase.CarrierAlertCode.HasValue ||
+                    purchase.RemainingQuantity == 0 ||
+                    purchase.HasClosedParcelRefund)
                 {
                     continue;
                 }

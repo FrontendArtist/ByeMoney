@@ -7,13 +7,23 @@ namespace ByeMoney.Application.Modules.Purchases.Carts.Interfaces;
 public interface ICartStore
 {
     Task<Cart?> FindAsync(Guid id, Guid buyerId, CancellationToken ct);
+    Task<Cart?> FindActiveAsync(Guid buyerId, string scopeId, CancellationToken ct);
     Task<Cart?> FindByTopUpAsync(Guid topUpId, Guid buyerId, CancellationToken ct);
+    Task<IAsyncDisposable> AcquireBuyerPrepareLockAsync(Guid buyerId, CancellationToken ct);
     Task<Result<Cart>> CreateAsync(Cart cart, CancellationToken ct);
     Task<Result<Cart>> CancelAsync(Guid id, Guid buyerId, CancellationToken ct);
+    Task<Result<Cart>> CloseReplacedCartAsync(Guid id, Guid buyerId, Guid reservationId, bool expired, CancellationToken ct);
     Task<Result<Cart>> ReopenAsync(Guid id, Guid buyerId, Guid reservationId, CancellationToken ct);
     Task<Cart> SetQuoteAsync(Guid id, Guid buyerId, IReadOnlyList<CartQuoteItem> items, Guid reservationId, CancellationToken ct);
     Task<Cart> SetQuoteAsync(Guid id, Guid buyerId, IReadOnlyList<CartQuoteItem> items, decimal shippingAmountInNoor, string? shippingRuleLabel, ShippingAddress? shippingAddress, Guid reservationId, CancellationToken ct);
     Task<Cart> SetQuoteAsync(Guid id, Guid buyerId, IReadOnlyList<CartQuoteItem> items, decimal shippingAmountInNoor, string? shippingRuleLabel, ShippingAddress? shippingAddress, string? shippingOriginId, string? shippingOriginLabel, int? shippingOriginCityId, Guid reservationId, CancellationToken ct);
+    Task<Cart> SetQuoteAsync(
+        Guid id, Guid buyerId, IReadOnlyList<CartQuoteItem> items,
+        decimal shippingAmountInNoor, string? shippingRuleLabel, ShippingAddress? shippingAddress,
+        string? shippingOriginId, string? shippingOriginLabel, int? shippingOriginCityId,
+        decimal? packagingAmountInNoor, decimal? estimatedCarrierCostIrr,
+        Guid reservationId, CancellationToken ct) =>
+        SetQuoteAsync(id, buyerId, items, shippingAmountInNoor, shippingRuleLabel, shippingAddress, shippingOriginId, shippingOriginLabel, shippingOriginCityId, reservationId, ct);
     Task<Result<Cart>> PayAsync(
         Guid id,
         Guid buyerId,

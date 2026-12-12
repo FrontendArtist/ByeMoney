@@ -36,7 +36,9 @@ internal sealed record TarhElahiCartPrepareResponse(
     string? AddressVersion = null,
     string? ShippingOriginId = null,
     string? ShippingOriginLabel = null,
-    int? ShippingOriginCityId = null);
+    int? ShippingOriginCityId = null,
+    decimal? PackagingAmountInNoor = null,
+    decimal? EstimatedCarrierCostIrr = null);
 
 /// <summary>
 /// آدرس تحویل در پاسخ prepare (I09-PH). <c>postalCode</c> اختیاری است.
@@ -57,7 +59,8 @@ internal sealed record TarhElahiCartAddressSnapshot(
 internal sealed record TarhElahiCartErrorResponse(
     string? Code,
     string? Error,
-    TarhElahiCartLineError? LineError);
+    TarhElahiCartLineError? LineError,
+    string? Reason = null);
 
 internal sealed record TarhElahiCartLineError(
     string? ExternalId,
@@ -76,7 +79,9 @@ internal sealed record TarhElahiCartPrepareResponseItem(
     ProductItemType Type = ProductItemType.Course,
     string? ParentExternalId = null,
     int Quantity = 1,
-    TarhElahiParcelFacts? Parcel = null);
+    TarhElahiParcelFacts? Parcel = null,
+    decimal? UnitSupplyCostAmount = null,
+    string? UnitSupplyCostCurrency = null);
 
 /// <summary>
 /// عوامل مرسولهٔ همین ردیف کالا در prepare؛ وزن گرم کل ردیف، ابعاد سانتی‌متر و شناسهٔ جعبهٔ استاندارد.

@@ -1,4 +1,5 @@
 using ByeMoney.Application.Common.Interfaces;
+using ByeMoney.Application.Modules.Purchases.Notifications.Interfaces;
 using ByeMoney.Application.Modules.Purchases.Orders.Interfaces;
 using ByeMoney.Application.Resources;
 using ByeMoney.Domain.Common.Exceptions;
@@ -11,7 +12,8 @@ public sealed class ResolveCarrierReturnCommandHandler(
     IRepository<PhysicalProductPurchase, PhysicalProductPurchaseId> repository,
     IPhysicalDeliveryStore deliveryStore,
     IUnitOfWork unitOfWork,
-    ICurrentUserService currentUser) :
+    ICurrentUserService currentUser,
+    IOrderNotificationPublisher? notificationPublisher = null) :
     IRequestHandler<ResolveCarrierReturnCommand, CarrierReturnResolutionResponse>
 {
     public async Task<CarrierReturnResolutionResponse> Handle(
@@ -26,11 +28,16 @@ public sealed class ResolveCarrierReturnCommandHandler(
         var owner = await deliveryStore.FindOwnerAsync(request.PurchaseId, ct)
             ?? throw new NotFoundException(OrderErrors.PhysicalPurchaseNotFound);
 
-        return await deliveryStore.ExecuteLockedAsync(owner.BuyerId, owner.CartId, async () =>
+        var alreadyResolved = false;
+        var scopeId = string.Empty;
+
+        var response = await deliveryStore.ExecuteLockedAsync(owner.BuyerId, owner.CartId, async () =>
         {
             var purchase = await repository.GetByIdAsync(new PhysicalProductPurchaseId(request.PurchaseId), ct)
                 ?? throw new NotFoundException(OrderErrors.PhysicalPurchaseNotFound);
 
+            alreadyResolved = purchase.CarrierReturnResolvedAtUtc.HasValue;
+            scopeId = purchase.ScopeId;
             purchase.ResolveCarrierReturn(resolution, note, adminId, DateTime.UtcNow);
 
             repository.Update(purchase);
@@ -46,6 +53,14 @@ public sealed class ResolveCarrierReturnCommandHandler(
                 purchase.CarrierReturnResolvedAtUtc!.Value,
                 purchase.CarrierReturnResolvedByUserId!.Value);
         }, ct);
+
+        if (!alreadyResolved && notificationPublisher is not null)
+        {
+            await notificationPublisher.NotifyCarrierReturnResolvedAsync(
+                owner.BuyerId, scopeId, owner.CartId, resolution, ct);
+        }
+
+        return response;
     }
 }
 
